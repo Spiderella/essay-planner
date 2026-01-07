@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Essay Notes Organizer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+:root{--paper:#f3e7da;--ink:#3f2d1f}
+
+body{
+  margin:0;height:100vh;display:flex;
+  font-family:"Trebuchet MS",Arial,sans-serif;
+  background:var(--paper);color:var(--ink)
+}
+
+#notes{
+  width:35%;padding:14px;border-right:3px solid #d2bfa6;
+  overflow:auto;background:rgba(255,255,255,.8)
+}
+
+textarea,input,select{
+  width:100%;margin:4px 0;padding:8px;
+  border-radius:12px;border:2px solid #d2bfa6
+}
+
+button{
+  margin:4px;border-radius:14px;padding:6px 12px;
+  border:2px solid #e3b5c7;font-weight:bold;cursor:pointer
+}
+
+ul{list-style:none;padding:0}
+li{
+  background:#fff;margin:6px 0;padding:8px;
+  border-radius:12px;cursor:pointer
+}
+li.selected{outline:2px solid #ff4fa3;background:#fff5fb}
+li small{display:block;opacity:.7}
+
+.hide{display:none}
+
+#diagram{flex:1;overflow:auto}
+svg{width:2000px;height:2000px}
+
+.node{stroke:#3f2d1f;stroke-width:2}
+.node.selected{stroke-width:4}
+.line{stroke:#5b4635;stroke-width:2}
+
+.box{padding:12px;border-radius:16px}
+.box.thesis{font-family:"Times New Roman"}
+
+@media(max-width:800px){
+  body{flex-direction:column}
+  #notes{width:100%;border-right:none;border-bottom:3px solid #d2bfa6}
+}
+</style>
+</head>
+
+<body>
+
+<div id="notes">
+<h2>Essay Planner</h2>
+
+<select id="essaySelect"></select>
+<button onclick="newEssay()">New Essay</button>
+
+<input id="searchInput" placeholder="Search notes...">
+
+<textarea id="noteInput" placeholder="Write a note..."></textarea>
+
+<select id="typeInput">
+  <option value="idea">Idea</option>
+  <option value="evidence">Evidence</option>
+  <option value="example">Example</option>
+  <option value="counter">Counter</option>
+  <option value="comment">Comment</option>
+  <option value="thesis">Thesis</option>
+  <option value="bp1">Body Paragraph 1</option>
+  <option value="bp2">Body Paragraph 2</option>
+  <option value="bp3">Body Paragraph 3</option>
+</select>
+
+<button onclick="addNote()">Add</button>
+<button onclick="editSelected()">Edit</button>
+<button onclick="deleteSelected()">Delete</button>
+
+<p><b>Layout</b></p>
+<button onclick="autoLayout()">Auto Layout</button>
+<button onclick="toggleConnect()">Connect</button>
+<button onclick="toggleDisconnect()">Unconnect</button>
+
+<p><b>Tools</b></p>
+<button onclick="undo()">Undo</button>
+<button onclick="redo()">Redo</button>
+<button onclick="exportOutline()">Export Outline</button>
+
+<ul id="noteList"></ul>
+</div>
+
+<div id="diagram">
+<svg id="svg"></svg>
+</div>
+
+<script>
+/* ===== DATA ===== */
+const COLORS={
+  idea:'#9b6cff',evidence:'#f2c94c',example:'#7CFC00',
+  counter:'#dc143c',comment:'#f7a1c4',
+  thesis:'#ff4fa3',bp1:'#a1c4fd',bp2:'#c2e9fb',bp3:'#d4fc79'
+};
+
+const svg=document.getElementById("svg");
+const noteList=document.getElementById("noteList");
+const noteInput=document.getElementById("noteInput");
+const typeInput=document.getElementById("typeInput");
+const searchInput=document.getElementById("searchInput");
+const essaySelect=document.getElementById("essaySelect");
+
+let essays=JSON.parse(localStorage.getItem("essays")||"{}");
+let currentEssay=null;
+
+let selected=null;
+let connect=false,disconnect=false,first=null;
+let undoStack=[],redoStack=[];
+
+/* ===== ESSAYS ===== */
+function saveEssays(){
+  localStorage.setItem("essays",JSON.stringify(essays));
+}
+
+function newEssay(){
+  const name=prompt("Essay name:");
+  if(!name)return;
+  essays[name]={notes:[],pos:{},links:[]};
+  currentEssay=name;
+  saveEssays();loadEssay();
+}
+
+function loadEssay(){
+  essaySelect.innerHTML="";
+  Object.keys(essays).forEach(e=>{
+    const o=document.createElement("option");
+    o.value=o.textContent=e;
+    essaySelect.appendChild(o);
+  });
+  if(!currentEssay) currentEssay=essaySelect.value;
+  essaySelect.value=currentEssay;
+  redraw();
+}
+
+essaySelect.onchange=()=>{
+  currentEssay=essaySelect.value;
+  redraw();
+};
+
+function state(){return essays[currentEssay]}
+function snapshot(){undoStack.push(JSON.stringify(state()));redoStack=[]}
+
+/* ===== UNDO / REDO ===== */
+function undo(){
+  if(!undoStack.length)return;
+  redoStack.push(JSON.stringify(state()));
+  essays[currentEssay]=JSON.parse(undoStack.pop());
+  redraw();saveEssays();
+}
+
+function redo(){
+  if(!redoStack.length)return;
+  undoStack.push(JSON.stringify(state()));
+  essays[currentEssay]=JSON.parse(redoStack.pop());
+  redraw();saveEssays();
+}
+
+/* ===== NOTES ===== */
+function addNote(){
+  const t=noteInput.value.trim();
+  if(!t)return;
+  snapshot();
+  const id=Date.now();
+  state().notes.push({id,text:t,type:typeInput.value});
+  state().pos[id]={x:300,y:150+Math.random()*300};
+  noteInput.value="";
+  redraw();saveEssays();
+}
+
+function editSelected(){
+  const n=state().notes.find(n=>n.id===selected);
+  if(!n)return;
+  snapshot();
+  const t=prompt("Edit:",n.text);
+  if(t){n.text=t;redraw();saveEssays();}
+}
+
+function deleteSelected(){
+  if(!selected||!confirm("Delete note?"))return;
+  snapshot();
+  state().notes=state().notes.filter(n=>n.id!==selected);
+  state().links=state().links.filter(l=>!l.includes(selected));
+  delete state().pos[selected];
+  selected=null;
+  redraw();saveEssays();
+}
+
+/* ===== DRAW ===== */
+function redraw(){
+  svg.innerHTML="";noteList.innerHTML="";
+  if(!state())return;
+
+  const query=searchInput.value.toLowerCase();
+
+  state().links.forEach(([a,b])=>{
+    if(state().pos[a]&&state().pos[b]){
+      const l=document.createElementNS("http://www.w3.org/2000/svg","line");
+      l.setAttribute("x1",state().pos[a].x);
+      l.setAttribute("y1",state().pos[a].y);
+      l.setAttribute("x2",state().pos[b].x);
+      l.setAttribute("y2",state().pos[b].y);
+      l.setAttribute("class","line");
+      svg.appendChild(l);
+    }
+  });
+
+  state().notes.forEach(n=>{
+    if(!n.text.toLowerCase().includes(query))return;
+
+    const li=document.createElement("li");
+    li.innerHTML=`<b>${n.type}</b><small>${n.text}</small>`;
+    li.style.borderLeft=`8px solid ${COLORS[n.type]}`;
+    if(n.id===selected)li.classList.add("selected");
+    li.onclick=()=>{selected=n.id;redraw()};
+    noteList.appendChild(li);
+
+    const g=document.createElementNS("http://www.w3.org/2000/svg","g");
+    const r=document.createElementNS("http://www.w3.org/2000/svg","rect");
+    r.setAttribute("x",state().pos[n.id].x);
+    r.setAttribute("y",state().pos[n.id].y);
+    r.setAttribute("width",260);
+    r.setAttribute("height",100);
+    r.setAttribute("rx",18);
+    r.setAttribute("fill",COLORS[n.type]);
+    r.setAttribute("class","node"+(n.id===selected?" selected":""));
+
+    const fo=document.createElementNS("http://www.w3.org/2000/svg","foreignObject");
+    fo.setAttribute("x",state().pos[n.id].x+10);
+    fo.setAttribute("y",state().pos[n.id].y+10);
+    fo.setAttribute("width",240);
+    fo.setAttribute("height",80);
+    fo.innerHTML=`<div class="box ${n.type==='thesis'?'thesis':''}">${n.text}</div>`;
+
+    g.appendChild(r);g.appendChild(fo);
+    svg.appendChild(g);
+    drag(g,n.id);
+  });
+}
+
+/* ===== DRAG ===== */
+function drag(g,id){
+  let d=false;
+  g.onmousedown=()=>d=true;
+  svg.onmousemove=e=>{
+    if(!d)return;
+    state().pos[id]={x:e.offsetX,y:e.offsetY};
+    redraw();
+  };
+  window.onmouseup=()=>{if(d){d=false;saveEssays();}};
+}
+
+/* ===== OTHER ===== */
+function autoLayout(){
+  snapshot();
+  let y=100;
+  state().notes.forEach(n=>{
+    state().pos[n.id]={x:300,y};y+=150;
+  });
+  redraw();saveEssays();
+}
+
+function exportOutline(){
+  let t="";
+  state().notes.forEach(n=>t+=`${n.type.toUpperCase()}: ${n.text}\n\n`);
+  navigator.clipboard.writeText(t);
+  alert("Copied!");
+}
+
+function toggleConnect(){connect=!connect;disconnect=false;first=null}
+function toggleDisconnect(){disconnect=!disconnect;connect=false;first=null}
+
+searchInput.oninput=redraw;
+
+/* ===== START ===== */
+if(Object.keys(essays).length===0)newEssay();
+else{currentEssay=Object.keys(essays)[0];loadEssay()}
+</script>
+</body>
+</html>
